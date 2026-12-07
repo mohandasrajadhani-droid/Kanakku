@@ -29,6 +29,8 @@ import { AccountPicker, AccountSheet, AccountsTab } from './src/AccountsView';
 
 const DAY = 86400000;
 const FIRST_SCAN_DAYS = 120;
+// Each read goes back this far before the last read, so a message missed once is picked up next time.
+const LOOKBACK_DAYS = 7;
 type Tab = 'overview' | 'txns' | 'accounts';
 type Filter = 'all' | 'debit' | 'credit';
 
@@ -79,6 +81,11 @@ function Main() {
   const alertsRef = useRef<BalanceAlert[]>([]);
   const [checking, setChecking] = useState<{ accountId: string; since: number } | null>(null);
   const latest = useRef({ txns: [] as Txn[], rules: {} as Rules, lastScan: 0 });
+  // The latest entry list, updated the moment anything changes it. Every change builds on this,
+  // so a background message read and an edit can never overwrite each other.
+  const txnsRef = useRef<Txn[]>([]);
+  const setList = (next: Txn[]) => { txnsRef.current = next; setTxns(next); };
+  const commit = async (next: Txn[]) => { setList(next); await saveTxns(next); };
   /** Re-checks which entries are moves between your own accounts (left out of totals). */
   const withTransfers = (list: Txn[]) => markSelfTransfers(list, accountsRef.current);
 
@@ -90,7 +97,7 @@ function Main() {
         if (!silent) Alert.alert('SMS access needed', 'Allow SMS access so Kanakku can read bank and UPI alerts. Nothing leaves your phone.');
         return base;
       }
-      const from = baseLast ? baseLast - 2 * DAY : Date.now() - FIRST_SCAN_DAYS * DAY;
+      const from = baseLast ? baseLast - LOOKBACK_DAYS * DAY : Date.now() - FIRST_SCAN_DAYS * DAY;
       const sms = await readInbox(from);
       const results = sms.map(parseSms);
       const parsed = results.filter((t): t is Txn => !!t).map(t => applyRule(t, baseRules));
@@ -102,12 +109,11 @@ function Main() {
         alertsRef.current = nextAlerts; setAlerts(nextAlerts);
         await saveBalanceAlerts(nextAlerts);
       }
-      const { merged: m0, added } = mergeTxns(base, parsed);
+      const { merged: m0, added } = mergeTxns(txnsRef.current, parsed);
       const merged = withTransfers(m0);
       const now = Date.now();
-      setTxns(merged);
       setLastScan(now);
-      await Promise.all([saveTxns(merged), saveLastScan(now)]);
+      await Promise.all([commit(merged), saveLastScan(now)]);
       if (!silent) Alert.alert('Scan complete', added ? `${added} new transaction${added > 1 ? 's' : ''} added.` : 'No new transactions.');
       return merged;
     } catch (e: any) {
@@ -122,14 +128,14 @@ function Main() {
     if (!m.account) return base;
     setMailBusy(true);
     try {
-      const since = m.lastScan ? m.lastScan - 2 * DAY : Date.now() - FIRST_SCAN_DAYS * DAY;
-      const seen = new Set(base.map(t => t.smsId).filter((x): x is string => !!x));
+      const since = m.lastScan ? m.lastScan - LOOKBACK_DAYS * DAY : Date.now() - FIRST_SCAN_DAYS * DAY;
+      const seen = new Set(txnsRef.current.map(t => t.smsId).filter((x): x is string => !!x));
       const found = (await fetchBankEmails(since, seen)).map(t => applyRule(t, baseRules));
-      const { merged: m0, added } = mergeTxns(base, found);
+      const { merged: m0, added } = mergeTxns(txnsRef.current, found);
       const merged = withTransfers(m0);
       const next = { ...m, lastScan: Date.now() };
-      setTxns(merged); setMail(next);
-      await Promise.all([saveTxns(merged), saveMail(next)]);
+      setMail(next);
+      await Promise.all([commit(merged), saveMail(next)]);
       if (!silent) Alert.alert('Email check complete', added ? `${added} new transaction${added > 1 ? 's' : ''} from bank emails.` : 'No new transactions in email.');
       return merged;
     } catch (e: any) {
@@ -221,7 +227,7 @@ function Main() {
           const [d, m, accs] = await Promise.all([loadAll(), loadMail(), loadAccounts()]);
           registerCustom(d.cats);
           accountsRef.current = accs; setAccounts(accs);
-          setTxns(d.txns); setRules(d.rules); setLastScan(d.lastScan); setCats(d.cats); setMail(m);
+          setList(d.txns); setRules(d.rules); setLastScan(d.lastScan); setCats(d.cats); setMail(m);
           setRestoreList(null);
           Alert.alert('Restored', `${d.txns.length} entries are back.`);
         },
@@ -270,7 +276,7 @@ function Main() {
       }
       registerCustom(d.cats);
       accountsRef.current = accs; setAccounts(accs);
-      setTxns(d.txns); setRules(d.rules); setLastScan(d.lastScan); setCats(d.cats); setMail(m); setBackup(b);
+      setList(d.txns); setRules(d.rules); setLastScan(d.lastScan); setCats(d.cats); setMail(m); setBackup(b);
       setReady(true);
       let cur = d.txns;
       if (d.lastScan) cur = await runScan(cur, d.rules, d.lastScan, true);
@@ -339,13 +345,13 @@ function Main() {
     return () => sub.remove();
   }, [ready, lastScan, scanning, mailBusy, mail, txns, rules, runScan, runMail]);
 
-  const persist = async (next: Txn[]) => { setTxns(next); await saveTxns(next); };
+  const persist = commit;
 
   const updateTxn = async (id: string, patch: Partial<Txn>, remember: boolean) => {
-    const orig = txns.find(t => t.id === id);
+    const orig = txnsRef.current.find(t => t.id === id);
     if (!orig) return;
     if ('category' in patch || 'excluded' in patch) patch = { ...patch, userEdited: true, selfTransfer: undefined, preTransfer: undefined };
-    let next = txns.map(t => (t.id === id ? { ...t, ...patch } : t));
+    let next = txnsRef.current.map(t => (t.id === id ? { ...t, ...patch } : t));
     if (remember && patch.category && !orig.manual) {
       const key = orig.merchant.toLowerCase();
       const r = { ...rules, [key]: patch.category };
@@ -358,7 +364,7 @@ function Main() {
   };
 
   // ---------- Accounts ----------
-  const applyAccounts = async (next: Account[], txnList: Txn[] = txns) => {
+  const applyAccounts = async (next: Account[], txnList: Txn[] = txnsRef.current) => {
     accountsRef.current = next; setAccounts(next);
     await saveAccounts(next);
     await persist(withTransfers(txnList));
@@ -369,13 +375,13 @@ function Main() {
     setAccSheet(null);
   };
   const onDeleteAccount = async (a: Account) => {
-    await applyAccounts(accounts.filter(x => x.id !== a.id), txns.map(t => (t.accountId === a.id ? { ...t, accountId: undefined } : t)));
+    await applyAccounts(accounts.filter(x => x.id !== a.id), txnsRef.current.map(t => (t.accountId === a.id ? { ...t, accountId: undefined } : t)));
     if (accFilter === a.id) setAccFilter(null);
     setAccSheet(null);
   };
   const accName = (t: Txn) => accountFor(t, accounts)?.name;
 
-  const deleteTxn = async (id: string) => { await persist(txns.filter(t => t.id !== id)); setSelected(null); };
+  const deleteTxn = async (id: string) => { await persist(txnsRef.current.filter(t => t.id !== id)); setSelected(null); };
 
   const addEntry = async (type: 'debit' | 'credit', amount: number, note: string, category: string, narration: string, accountId?: string) => {
     const acc = accounts.find(a => a.id === accountId);
@@ -386,7 +392,7 @@ function Main() {
       mode: cash ? 'Cash' : 'Other', category, manual: true, note: narration || undefined,
       accountId: acc ? acc.id : accountId === 'none' ? 'none' : undefined,
     };
-    await persist([t, ...txns]);
+    await persist([t, ...txnsRef.current]);
     setAdding(false);
   };
 
@@ -415,7 +421,7 @@ function Main() {
           const r = Object.fromEntries(Object.entries(rules).filter(([, v]) => v !== c.name));
           registerCustom(next); setCats(next); setRules(r);
           await Promise.all([saveCats(next), saveRules(r)]);
-          await persist(txns.map(t => (t.category === c.name ? { ...t, category: fallback } : t)));
+          await persist(txnsRef.current.map(t => (t.category === c.name ? { ...t, category: fallback } : t)));
         },
       },
     ]);
@@ -534,6 +540,15 @@ function Main() {
             <View style={s.btnRow}>
               <Btn label={scanning ? 'Reading…' : 'Check messages now'} onPress={() => runScan(txns, rules, lastScan, false)} disabled={scanning} />
               <Btn label="Export month (CSV)" onPress={exportCsv} />
+            </View>
+          )}
+          {!!lastScan && (
+            <View style={s.btnRow}>
+              <Btn label={scanning ? 'Reading…' : `Re-read last ${FIRST_SCAN_DAYS} days`} disabled={scanning} onPress={() => Alert.alert(
+                'Re-read messages?',
+                `Kanakku will read all bank SMS from the last ${FIRST_SCAN_DAYS} days again and add any it missed. Nothing you entered or edited is changed.`,
+                [{ text: 'Cancel', style: 'cancel' }, { text: 'Re-read', onPress: () => runScan(txnsRef.current, rules, 0, false) }],
+              )} />
             </View>
           )}
 

@@ -208,10 +208,10 @@ export function markSelfTransfers(txns: Txn[], accounts: Account[]): Txn[] {
 
   for (const i of order) {
     const d = out[i];
-    if (direction(d) !== 'out' || !acc[i] || d.userEdited || used.has(i)) continue;
+    if (direction(d) !== 'out' || !acc[i] || d.userEdited || d.manual || used.has(i)) continue;
     for (const j of order) {
       const c = out[j];
-      if (j === i || used.has(j) || direction(c) !== 'in' || !acc[j] || c.userEdited) continue;
+      if (j === i || used.has(j) || direction(c) !== 'in' || !acc[j] || c.userEdited || c.manual) continue;
       if (acc[j]!.id === acc[i]!.id || Math.abs(c.amount - d.amount) > 0.005 || Math.abs(c.date - d.date) > PAIR_WINDOW) continue;
       const cat = acc[j]!.kind === 'card' ? 'Card Bill' : 'Transfers';
       out[i] = mark(d, cat); out[j] = mark(c, acc[j]!.kind === 'card' ? 'Card Bill' : undefined);

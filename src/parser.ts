@@ -39,7 +39,7 @@ const IGNORE_RE = /\b(otp|one[\s-]?time password|verification code|is requested|
 // Emails carry "never share your OTP" style footers, so only clear non-transaction phrases are skipped.
 const EMAIL_IGNORE_RE = /\b(is your otp|otp is|one[\s-]?time password (?:is|for)|has requested|collect request|will be (?:debited|deducted)|minimum (?:amount )?due|payment due|total amount due|declined|failed|unsuccessful|insufficient|pre-?approved|apply now)\b/i;
 const DEBIT_RE = /\b(debited|debit of|spent|sent|paid|withdrawn|withdrawal|purchased?|transferred|deducted|txn of|transaction of)\b/i;
-const CREDIT_RE = /\b(credited|received|deposited|refund(?:ed)?|reversed|reversal)\b/i;
+const CREDIT_RE = /\b(credited|received|deposited|cash deposit|deposit of|refund(?:ed)?|reversed|reversal|cr\.?\s+(?:with|by))\b/i;
 const CONTEXT_RE = /(a\/c|\bac\b|\bacct\b|account|\bcard\b|\bupi\b|\bvpa\b|\bbank\b|wallet|\bneft\b|\bimps\b|\brtgs\b|\batm\b)/i;
 const CARD_BILL_RE = /credit\s*card/i;
 const CARD_BILL_PAY_RE = /\b(payment|paid)\b[\s\S]{0,80}?\b(received|credited|towards)\b/i;
@@ -48,7 +48,7 @@ const STOP = "(?=\\s+(?:on|ref|refno|via|using|upi|for|at|from|dated|avl|txn|is|
 const NAME = "([A-Za-z0-9][A-Za-z0-9 &'_@/\\-]{1,40}?)";
 const VPA = "([\\w.\\-]+@[a-zA-Z]+)";
 
-const UPI_PATH = `\\bUPI\\/P2[AM]\\/\\d{6,}\\/${NAME}(?=\\/|\\s*$|[.,;]|\\s+(?:not|avl|available|bal)\\b)`;
+const UPI_PATH = `\\b(?:UPI|IMPS)\\/P2[AM]\\/\\d{6,}\\/${NAME}(?=\\/|\\s*$|[.,;]|\\s+(?:not|avl|available|bal)\\b)`;
 const DEBIT_PATTERNS = [
   UPI_PATH,
   `\\bto\\s+(?:vpa\\s+)?${VPA}`,
@@ -58,8 +58,11 @@ const DEBIT_PATTERNS = [
   `\\bat\\s+${NAME}${STOP}`,
   `\\binfo[:\\s-]+${NAME}${STOP}`,
 ];
+// "NEFT Cr-SBIN0001234-SURESH", "Info NEFT-SBIN-RAMESH"
+const BANK_XFER = `\\b(?:NEFT|IMPS|RTGS)\\s*(?:Cr)?\\s*-\\s*[A-Z]{4}[0-9A-Z]*-${NAME}(?=\\.|\\s*$|\\s+(?:avl|available|bal|on|ref)\\b|[,;])`;
 const CREDIT_PATTERNS = [
   UPI_PATH,
+  BANK_XFER,
   `\\b(?:from|by)\\s+(?:vpa\\s+)?${VPA}`,
   `\\bvpa\\s+${VPA}`,
   `\\bfrom\\s+${NAME}${STOP}`,
@@ -194,7 +197,8 @@ function parseCore(body: string, o: CoreOpts): Txn | null {
   if (!amount || !type) return null;
 
   const mode = detectMode(body);
-  const merchant = extractMerchant(body, type) || fallbackName(type, mode);
+  const cashDeposit = type === 'credit' && /cash\s*deposit|deposited\s+by\s+cash|\bby\s+cash\b|\bcdm\b/i.test(body);
+  const merchant = cashDeposit ? 'Cash deposit' : extractMerchant(body, type) || fallbackName(type, mode);
   const category = categorize(merchant, body, type, mode);
   return { ...base, amount, type, merchant, mode, category, excluded: EXCLUDED_BY_DEFAULT.has(category) || undefined };
 }
