@@ -5,7 +5,7 @@ import type { CustomCategory } from './categories';
 import { diffTxns } from './storeDiff';
 import type { Snapshot } from './backupFormat';
 import type { Account, BalanceAlert } from './accounts';
-export { mergeTxns, applyRule } from './merge';
+export { mergeTxns, applyRule, applyRulesToAll } from './merge';
 
 export type Rules = Record<string, string>; // merchant (lowercase) -> category
 export interface MailState { account: string | null; lastScan: number }

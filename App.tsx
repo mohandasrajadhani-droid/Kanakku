@@ -25,6 +25,9 @@ import { ago, C, fmtDate, fmtDay, inr, monthLabel } from './src/ui';
 import { Btn, Chip, s, Sheet, Stat, TabBtn } from './src/kit';
 import { Account, accountFor, alertMatches, BalanceAlert, balanceOf, markSelfTransfers, parseBalanceAlert, reported } from './src/accounts';
 import { checkNumberFor } from './src/balanceCheck';
+import { isGenericPayee } from './src/payee';
+import { PayeeGroup, reviewGroups, setPayeeCategory, withRule } from './src/review';
+import { ReviewSheet } from './src/ReviewView';
 import { AccountPicker, AccountSheet, AccountsTab } from './src/AccountsView';
 
 const DAY = 86400000;
@@ -66,6 +69,7 @@ function Main() {
   const [selected, setSelected] = useState<Txn | null>(null);
   const [adding, setAdding] = useState(false);
   const [managing, setManaging] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [backup, setBackup] = useState<BackupState>({ enabled: false, account: null, lastBackup: 0 });
   const [backupBusy, setBackupBusy] = useState(false);
   const [restoreList, setRestoreList] = useState<DriveBackup[] | null>(null);
@@ -352,16 +356,36 @@ function Main() {
     if (!orig) return;
     if ('category' in patch || 'excluded' in patch) patch = { ...patch, userEdited: true, selfTransfer: undefined, preTransfer: undefined };
     let next = txnsRef.current.map(t => (t.id === id ? { ...t, ...patch } : t));
-    if (remember && patch.category && !orig.manual) {
-      const key = orig.merchant.toLowerCase();
-      const r = { ...rules, [key]: patch.category };
+    // "Use this category for all": saved as the default for NEW entries from this payee.
+    // Earlier entries keep the category they have; change them only from Review categories.
+    if (remember && patch.category && !orig.manual && !isGenericPayee(orig.merchant)) {
+      const r = withRule(rules, orig.merchant, patch.category);
       setRules(r); await saveRules(r);
-      next = next.map(t => (!t.manual && t.type === orig.type && t.merchant.toLowerCase() === key ? { ...t, category: patch.category! } : t));
     }
     if ('accountId' in patch) next = withTransfers(next);
     await persist(next);
     setSelected(next.find(t => t.id === id) || null);
   };
+
+  /** From Review categories: save the payee's default, and change earlier entries only if you say so. */
+  const onReviewPick = (g: PayeeGroup, category: string) => {
+    const preview = setPayeeCategory(txnsRef.current, g.name, g.type, category);
+    const saveRuleOnly = async () => { const r = withRule(rules, g.name, category); setRules(r); await saveRules(r); };
+    const kept = preview.kept ? `\n${preview.kept} entr${preview.kept > 1 ? 'ies' : 'y'} you chose by hand will stay as ${preview.kept > 1 ? 'they are' : 'it is'}.` : '';
+    const buttons: any[] = [{ text: 'Cancel', style: 'cancel' }, { text: 'Only new entries', onPress: saveRuleOnly }];
+    if (preview.changed) buttons.push({
+      text: `Also change ${preview.changed} earlier`, onPress: async () => {
+        await saveRuleOnly();
+        await persist(setPayeeCategory(txnsRef.current, g.name, g.type, category).txns);
+      },
+    });
+    Alert.alert(`${g.name} → ${category}`,
+      `New entries from ${g.name} will use ${category}.` + (preview.changed
+        ? `\n\n${preview.changed} earlier entr${preview.changed > 1 ? 'ies' : 'y'} that Kanakku categorised by itself can also be changed.${kept}`
+        : `\n\nNo earlier entries need changing.${kept}`),
+      buttons);
+  };
+  const reviewCount = useMemo(() => reviewGroups(txns, rules).filter(g => g.issue).length, [txns, rules]);
 
   // ---------- Accounts ----------
   const applyAccounts = async (next: Account[], txnList: Txn[] = txnsRef.current) => {
@@ -604,6 +628,7 @@ function Main() {
 
           <View style={s.btnRow}>
             <Btn label="Manage categories" onPress={() => setManaging(true)} />
+            <Btn label={reviewCount ? `Review categories (${reviewCount})` : 'Review categories'} onPress={() => setReviewing(true)} />
           </View>
         </ScrollView>
       ) : tab === 'accounts' ? (
@@ -665,6 +690,7 @@ function Main() {
         balance={accSheet?.account ? balanceOf(accSheet.account, txns, accounts, month, shiftMonth(month, 1), alerts) : undefined}
         checking={!!checking && checking.accountId === accSheet?.account?.id} onCheck={a => { setAccSheet(null); onCheckBalance(a); }}
         onSave={onSaveAccount} onDelete={onDeleteAccount} onClose={() => setAccSheet(null)} />
+      <ReviewSheet visible={reviewing} txns={txns} rules={rules} cats={cats} onPick={onReviewPick} onClose={() => setReviewing(false)} />
       <NewCategorySheet visible={!!newCat} income={newCat?.income ?? false} allowTypeSwitch={newCat?.switchable} onAdd={addCategory}
         onDone={name => { const cb = newCat?.onCreated; setNewCat(null); if (name && cb) cb(name); }} />
     </View>
@@ -791,9 +817,9 @@ function TxnModal({ t, cats, accounts, onNewCat, onClose, onUpdate, onDelete }: 
       <CategoryPicker list={list} value={t.category}
         onNew={() => onNewCat(income, name => onUpdate(t.id, { category: name }, remember))}
         onPick={name => onUpdate(t.id, { category: name, ...(name === 'Card Bill' ? { excluded: true } : {}) }, remember)} />
-      {!t.manual && (
+      {!t.manual && !isGenericPayee(t.merchant) && (
         <View style={s.switchRow}>
-          <Text style={s.body}>Use this category for all “{t.merchant}” entries</Text>
+          <Text style={s.body}>Use this category for new “{t.merchant}” entries{'\n'}<Text style={s.mute}>Earlier entries keep their category</Text></Text>
           <Switch value={remember} onValueChange={setRemember} thumbColor={remember ? C.gold : '#888'} trackColor={{ true: C.goldDeep, false: C.line }} />
         </View>
       )}

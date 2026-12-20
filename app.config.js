@@ -5,7 +5,7 @@ module.exports = {
   expo: {
     name: 'Kanakku',
     slug: 'kanakku',
-    version: '1.4.1',
+    version: '1.5.0',
     orientation: 'portrait',
     userInterfaceStyle: 'dark',
     newArchEnabled: false,
