@@ -58,3 +58,8 @@ Every APK is signed with the same key (`credentials/kanakku.keystore`) and gets 
 
 ## Next
 Bill reminders — electricity, phone, credit card statements, insurance — with due dates and alerts on the phone.
+
+## Development
+- `npm test` — 72 regression tests (parser, email, accounts, balances, transfers, rules, review, backup, database move). The GitHub build runs them and stops if any fail.
+- `npm run typecheck` — TypeScript check.
+- Audit of v1.5.0 and the problems list: `docs/AUDIT.md`.

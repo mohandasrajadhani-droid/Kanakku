@@ -24,7 +24,8 @@ function serial<T>(job: () => Promise<T>): Promise<T> {
 }
 
 function db() {
-  if (!dbPromise) dbPromise = open();
+  // If opening fails (e.g. the move from old storage was interrupted), the next call tries again.
+  if (!dbPromise) dbPromise = open().catch(e => { dbPromise = null; throw e; });
   return dbPromise;
 }
 
