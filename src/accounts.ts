@@ -205,11 +205,19 @@ export function markSelfTransfers(txns: Txn[], accounts: Account[]): Txn[] {
   const acc = out.map(t => accountFor(t, accounts));
   const used = new Set<number>();
   const order = out.map((_, i) => i).sort((a, b) => out[a].date - out[b].date);
+  const dates = order.map(i => out[i].date);
+  // First position in `order` whose date is >= t (binary search), so only nearby entries are compared.
+  const firstAtOrAfter = (t: number) => {
+    let lo = 0, hi = dates.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (dates[mid] < t) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
 
   for (const i of order) {
     const d = out[i];
     if (direction(d) !== 'out' || !acc[i] || d.userEdited || d.manual || used.has(i)) continue;
-    for (const j of order) {
+    for (let k = firstAtOrAfter(d.date - PAIR_WINDOW); k < order.length && dates[k] <= d.date + PAIR_WINDOW; k++) {
+      const j = order[k];
       const c = out[j];
       if (j === i || used.has(j) || direction(c) !== 'in' || !acc[j] || c.userEdited || c.manual) continue;
       if (acc[j]!.id === acc[i]!.id || Math.abs(c.amount - d.amount) > 0.005 || Math.abs(c.date - d.date) > PAIR_WINDOW) continue;

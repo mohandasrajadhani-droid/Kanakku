@@ -30,3 +30,5 @@ class DB {
 export type SQLiteDatabase = DB;
 const shared = new DatabaseSync(':memory:'); // one "phone" per test file
 export async function openDatabaseAsync(_name: string) { return new DB(shared); }
+/** A separate empty database, for tests that need a fresh phone. */
+export const newMemoryDb = () => new DB(new DatabaseSync(':memory:'));

@@ -73,7 +73,15 @@ Not a problem (checked):
 - No `console.log` of financial data anywhere in the app.
 - Overlapping message reads and edits cannot overwrite each other (fixed in v1.4.1, covered by the serialised save test).
 
-## 4. Phase 2 plan (next)
+## 4. Phase 2 results (v1.6.0)
+- **A1 fixed:** private RSA-4096 release key; held only in GitHub secrets and the owner's offline copy. The public key file was removed from the repo; the build stops if the secrets are missing and logs only the public fingerprint.
+- **A4 fixed:** numbered, atomic, validated migrations (`docs/MIGRATIONS.md`); migration 2 adds budgets, bills, loans, EMI schedule, goals, notifications, attachments, sync metadata, audit log.
+- **A5 fixed:** transfer matching only compares entries within 3 hours of each other. 6,000 entries: 162 ms → 3 ms; identical results checked on 200 random data sets.
+- **A11 fixed:** `npm ci` from the lock file; no automatic version changes in CI.
+- A12 (action runtime warnings) left as-is: the v4 actions still work; to be moved when newer major versions are confirmed.
+- Tests: 78.
+
+## 5. Phase 2 plan (as agreed)
 
 1. **Signing (A1)** — create a private release key, store it as GitHub secrets, remove `credentials/kanakku.keystore` and the passwords from the code. One reinstall needed; the backup file / Drive restore carries all data across.
 2. **Migrations (A4)** — `schema_version` table; migration 1 = current schema (no data change); migration 2 = new tables (budgets, bills, loans, EMI schedule, goals, notifications, attachments, sync metadata, audit log). Each migration in one transaction, with row counts checked before commit.

@@ -30,7 +30,7 @@ Kanakku reads bank alert emails with read-only Gmail access. Google needs to kno
 5. **Data access → Add or remove scopes** → add `https://www.googleapis.com/auth/gmail.readonly` → Save.
 6. **Clients → Create client** → type **Android**:
    - Package name: `com.mohandas.kanakku`
-   - SHA-1: `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25`
+   - SHA-1: `CB:92:36:E7:AD:DD:03:06:12:C9:F7:EC:CF:96:57:C0:98:99:E5:61` (release key from v1.6.0)
 7. In the app: Overview → **Connect Gmail** → pick your account → Google shows "app isn't verified" → **Continue** (it's your own app).
 
 While the Google app stays in *Testing*, Google asks you to sign in again about once a week — the app shows "Gmail sign-in has expired"; just tap Connect Gmail again.
@@ -53,13 +53,35 @@ While the Google app stays in *Testing*, Google asks you to sign in again about 
 - **Save backup file**: share a `.json` copy anywhere (WhatsApp to yourself, Files, Drive).
 - One-time Google setup: enable the **Google Drive API** in the Kanakku Google Cloud project (kanakku-513517).
 
+## Release signing (from v1.6.0)
+APKs are signed with Kanakku's **private** release key. The key is not in this repository: the build reads it from four GitHub repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+|---|---|
+| `KANAKKU_KEYSTORE_BASE64` | the release keystore, base64 |
+| `KANAKKU_KEYSTORE_PASSWORD` | keystore password |
+| `KANAKKU_KEY_ALIAS` | `kanakku` |
+| `KANAKKU_KEY_PASSWORD` | key password |
+
+If any secret is missing the build stops with an error instead of signing with a public key. Keep an offline copy of the keystore: without it, updates cannot install over the app.
+
+Release certificate SHA-1: `CB:92:36:E7:AD:DD:03:06:12:C9:F7:EC:CF:96:57:C0:98:99:E5:61` — this must be on the Android OAuth client (package `com.mohandas.kanakku`) in the Kanakku Google Cloud project for Gmail and Drive sign-in.
+
+### Moving from v1.5 or older (one time)
+Versions up to 1.5.0 were signed with the public Expo test key, so Android will not install 1.6.0 over them:
+1. In the old app: Overview → Backup → **Save backup file** (and/or **Back up now** to Drive).
+2. Uninstall Kanakku.
+3. Install the 1.6.0 APK, open it, allow SMS.
+4. Overview → Backup → **Restore** → pick the Drive backup or **From a file**.
+
 ## Updates
-Every APK is signed with the same key (`credentials/kanakku.keystore`) and gets a higher version number, so a new build installs straight over the old one and keeps your data.
+From 1.6.0 every APK is signed with the same private key and gets a higher version number, so new builds install straight over the old one and keep your data.
 
 ## Next
 Bill reminders — electricity, phone, credit card statements, insurance — with due dates and alerts on the phone.
 
 ## Development
-- `npm test` — 72 regression tests (parser, email, accounts, balances, transfers, rules, review, backup, database move). The GitHub build runs them and stops if any fail.
+- `npm test` — 78 regression tests (parser, email, accounts, balances, transfers, rules, review, backup, database move, numbered migrations). The GitHub build runs them and stops if any fail.
 - `npm run typecheck` — TypeScript check.
 - Audit of v1.5.0 and the problems list: `docs/AUDIT.md`.
+- Database migrations and their history: `docs/MIGRATIONS.md`.

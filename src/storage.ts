@@ -3,6 +3,7 @@ import * as SQLite from 'expo-sqlite';
 import type { Txn } from './parser';
 import type { CustomCategory } from './categories';
 import { diffTxns } from './storeDiff';
+import { migrate, schemaVersion } from './core/database/migrations';
 import type { Snapshot } from './backupFormat';
 import type { Account, BalanceAlert } from './accounts';
 export { mergeTxns, applyRule, applyRulesToAll } from './merge';
@@ -31,13 +32,9 @@ function db() {
 
 async function open() {
   const d = await SQLite.openDatabaseAsync('kanakku.db');
-  await d.execAsync(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS txns (id TEXT PRIMARY KEY NOT NULL, date INTEGER NOT NULL, sms_id TEXT, json TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS txns_date ON txns(date);
-    CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
-  `);
-  await migrateFromOldStorage(d);
+  await d.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  await migrate(d);                 // numbered schema migrations (src/core/database/migrations.ts)
+  await migrateFromOldStorage(d);   // one-time move of data from versions before v1.2
   return d;
 }
 
@@ -150,3 +147,6 @@ export function replaceAll(s: Snapshot) {
     saved = new Map(s.txns.map(t => [t.id, JSON.stringify(t)]));
   });
 }
+
+/** Current database schema version (for Settings / support). */
+export async function dbVersion() { return schemaVersion(await db()); }

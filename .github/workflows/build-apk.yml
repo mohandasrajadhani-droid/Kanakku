@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,14 +17,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install dependencies (exact versions from package-lock.json)
+        run: npm ci
 
       - name: Type check
         run: npm run typecheck
@@ -29,17 +33,49 @@ jobs:
       - name: Regression tests (the APK is only built if all pass)
         run: npm test
 
-      - name: Align package versions with the Expo SDK
-        run: npx expo install --fix || true
+      - name: Check signing secrets
+        env:
+          KS: ${{ secrets.KANAKKU_KEYSTORE_BASE64 }}
+          KSP: ${{ secrets.KANAKKU_KEYSTORE_PASSWORD }}
+          KA: ${{ secrets.KANAKKU_KEY_ALIAS }}
+          KP: ${{ secrets.KANAKKU_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KS" ] && missing="$missing KANAKKU_KEYSTORE_BASE64"
+          [ -z "$KSP" ] && missing="$missing KANAKKU_KEYSTORE_PASSWORD"
+          [ -z "$KA" ] && missing="$missing KANAKKU_KEY_ALIAS"
+          [ -z "$KP" ] && missing="$missing KANAKKU_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Release signing secrets missing:$missing. Add them in GitHub → Settings → Secrets and variables → Actions (see README → Release signing)."
+            exit 1
+          fi
+
+      - name: Restore release key
+        env:
+          KS: ${{ secrets.KANAKKU_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/kanakku-release.jks"
+          echo "KANAKKU_KEYSTORE_FILE=$RUNNER_TEMP/kanakku-release.jks" >> "$GITHUB_ENV"
 
       - name: Generate Android project
         run: npx expo prebuild --platform android --no-install
 
       - name: Build release APK
         working-directory: android
+        env:
+          KANAKKU_KEYSTORE_PASSWORD: ${{ secrets.KANAKKU_KEYSTORE_PASSWORD }}
+          KANAKKU_KEY_ALIAS: ${{ secrets.KANAKKU_KEY_ALIAS }}
+          KANAKKU_KEY_PASSWORD: ${{ secrets.KANAKKU_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
+
+      - name: Show signing certificate (public fingerprint only)
+        run: keytool -printcert -jarfile android/app/build/outputs/apk/release/app-release.apk | grep -E "SHA1|SHA256|Owner"
+
+      - name: Remove release key from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kanakku-release.jks"
 
       - uses: actions/upload-artifact@v4
         with:
